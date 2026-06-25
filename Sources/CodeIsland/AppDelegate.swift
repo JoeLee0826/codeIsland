@@ -8,6 +8,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     nonisolated private static let log = Logger(subsystem: "com.codeisland", category: "AppDelegate")
 
     var panelController: PanelWindowController?
+    var petController: PetWindowController?
     private var hookServer: HookServer?
     private var hookRecoveryTimer: Timer?
     private var lastHookCheck: Date = .distantPast
@@ -45,6 +46,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         panelController = PanelWindowController(appState: appState)
         panelController?.showPanel()
+
+        // Desktop pet (optional feature)
+        print("[AppDelegate] Creating PetWindowController")
+        petController = PetWindowController(appState: appState)
+        print("[AppDelegate] PetWindowController created")
+        // Use register(defaults:) for first launch, but also check if not set (defaults to false when missing)
+        let petEnabled = UserDefaults.standard.object(forKey: SettingsKey.petEnabled) == nil
+            ? SettingsDefaults.petEnabled
+            : UserDefaults.standard.bool(forKey: SettingsKey.petEnabled)
+        print("[AppDelegate] Desktop pet enabled: \(petEnabled)")
+        Self.log.info("Desktop pet enabled: \(petEnabled)")
+        if petEnabled {
+            Self.log.info("Calling showPet()")
+            print("[AppDelegate] Calling showPet()...")
+            petController?.showPet()
+            print("[AppDelegate] showPet() returned")
+        }
 
         appState.startSessionDiscovery()
         appState.startCodexAppServerWatcher()

@@ -74,6 +74,12 @@ enum SettingsKey {
     // Mascot
     static let mascotSpeed = "mascotSpeed"
 
+    // Desktop pet
+    static let petEnabled = "petEnabled"
+    static let petSize = "petSize"
+    static let petMovementSpeed = "petMovementSpeed"
+    static let petShowOnEdge = "petShowOnEdge"
+
     // Session grouping
     static let sessionGroupingMode = "sessionGroupingMode"
 
@@ -144,6 +150,11 @@ struct SettingsDefaults {
 
     static let mascotSpeed = 100  // percentage: 0–300, 0 = silent
 
+    static let petEnabled = true   // desktop pet enabled by default
+    static let petSize = 30        // pet size in pixels (16x12 sprite with padding)
+    static let petMovementSpeed = 30.0  // pixels per second
+    static let petShowOnEdge = "auto"  // "auto", "left", "right", "bottom"
+
     static let sessionGroupingMode = "all"
 
     static let showToolStatus = true
@@ -211,6 +222,10 @@ class SettingsManager {
             SettingsKey.rotationInterval: SettingsDefaults.rotationInterval,
             SettingsKey.maxToolHistory: SettingsDefaults.maxToolHistory,
             SettingsKey.mascotSpeed: SettingsDefaults.mascotSpeed,
+            SettingsKey.petEnabled: SettingsDefaults.petEnabled,
+            SettingsKey.petSize: SettingsDefaults.petSize,
+            SettingsKey.petMovementSpeed: SettingsDefaults.petMovementSpeed,
+            SettingsKey.petShowOnEdge: SettingsDefaults.petShowOnEdge,
             SettingsKey.sessionGroupingMode: SettingsDefaults.sessionGroupingMode,
             SettingsKey.showToolStatus: SettingsDefaults.showToolStatus,
             SettingsKey.collapsedWidthScale: SettingsDefaults.collapsedWidthScale,
