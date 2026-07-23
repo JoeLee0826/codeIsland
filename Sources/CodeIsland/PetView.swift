@@ -12,9 +12,21 @@ struct PetView: View {
     @State private var stationaryStartTime: Date? = nil
     @State private var sleepCheckTimer: Timer?
 
+    // Processing state
+    @State private var isProcessing = false
+    @State private var processingProgress: Double = 0.0
+    @State private var processingFilename: String = ""
+
     var body: some View {
         ZStack {
             petContent
+
+            // Processing overlay
+            ProcessingOverlay(
+                isProcessing: isProcessing,
+                progress: processingProgress,
+                filename: processingFilename
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .petDirectionChanged)) { notification in
             if let newDirection = notification.object as? PetDirection {
@@ -52,6 +64,46 @@ struct PetView: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .fileDroppedOnPet)) { notification in
+            // File dropped - show processing animation
+            if let fileURL = notification.object as? URL {
+                print("[PetView] File dropped: \(fileURL.lastPathComponent)")
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    isProcessing = true
+                    processingProgress = 0.1  // Start with initial progress
+                    processingFilename = fileURL.lastPathComponent
+                    animationState = .processing
+                }
+                print("[PetView] Initial progress set to 0.1")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mindmapProgressUpdate)) { notification in
+            // Update progress
+            print("[PetView] Received progress update: \(notification.object ?? "nil")")
+            if let progress = notification.object as? [String: Any],
+               let value = progress["progress"] as? Double,
+               let filename = progress["filename"] as? String {
+                print("[PetView] Updating progress: \(filename), \(value)")
+                processingProgress = value
+                processingFilename = filename
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mindmapProcessingComplete)) { _ in
+            // Processing complete - hide progress bar but keep processing animation
+            print("[PetView] Processing complete, hiding progress bar but keeping animation")
+            withAnimation(.easeInOut(duration: 0.3)) {
+                self.isProcessing = false
+                self.processingProgress = 0.0
+            }
+            // NOTE: Don't switch animation yet - wait for result window to actually show
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mindmapResultWindowShown)) { _ in
+            // Result window actually shown - now safe to switch back to idle
+            print("[PetView] Result window shown, switching back to idle animation")
+            withAnimation(.easeInOut(duration: 0.5)) {
+                self.animationState = .idle
+            }
+        }
     }
 
     @ViewBuilder
@@ -76,21 +128,33 @@ struct PetView: View {
         }()
 
         // Use ClawdPetView for claude, fallback to original for others
-        if source == "claude" || source.isEmpty {
-            ClawdPetView(
-                status: status,
-                size: petSize,
-                direction: direction,
-                animationState: animationState
-            )
-        } else {
-            // For other mascots, use original MascotView
-            MascotView(
-                source: source,
-                status: status,
-                size: petSize
-            )
+        let petView = Group {
+            if source == "claude" || source.isEmpty {
+                ClawdPetView(
+                    status: status,
+                    size: petSize,
+                    direction: direction,
+                    animationState: animationState
+                )
+            } else {
+                // For other mascots, use original MascotView
+                MascotView(
+                    source: source,
+                    status: status,
+                    size: petSize
+                )
+            }
         }
+
+        // Add simple click gesture for file selection
+        petView.gesture(
+            TapGesture()
+                .onEnded { _ in
+                    print("[PetView] Tapped, posting requestFileSelection notification")
+                    try? "[PetView] Tapped".write(toFile: "/tmp/pet_debug.log", atomically: true, encoding: .utf8)
+                    NotificationCenter.default.post(name: .requestFileSelection, object: nil)
+                }
+        )
     }
 
     private func updateAnimationState(for newDirection: PetDirection) {

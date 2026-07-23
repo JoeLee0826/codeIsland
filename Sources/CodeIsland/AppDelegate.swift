@@ -2,6 +2,17 @@ import AppKit
 import SwiftUI
 import os.log
 import CodeIslandCore
+import Combine
+
+// MARK: - Notification Names
+
+extension Notification.Name {
+    static let fileDroppedOnPet = Notification.Name("fileDroppedOnPet")
+    static let mindmapProcessingComplete = Notification.Name("mindmapProcessingComplete")
+    static let mindmapResultWindowShown = Notification.Name("mindmapResultWindowShown")
+    static let mindmapProgressUpdate = Notification.Name("mindmapProgressUpdate")
+    static let requestFileSelection = Notification.Name("requestFileSelection")
+}
 
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -16,7 +27,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var localShortcutMonitor: Any?
     let appState = AppState()
 
+    // File drop handling
+    private var fileDropHandler: FileDropHandler?
+    private var mindmapResultWindow: MindmapResultWindow?
+    private var lastShownResultId: UUID?  // Prevent duplicate popups
+    private var lastProcessedFile: URL?  // Prevent duplicate processing
+    private var processingFile: URL?  // Track currently processing file
+    private var cancellables = Set<AnyCancellable>()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Create menu bar menu for file processing
+        setupMenuBarMenu()
+
         ProcessInfo.processInfo.disableAutomaticTermination("CodeIsland must stay running")
         ProcessInfo.processInfo.disableSuddenTermination()
         // Pre-set app icon so Dock/menu bar use the packaged bundle icon.
@@ -63,6 +85,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             petController?.showPet()
             print("[AppDelegate] showPet() returned")
         }
+
+        // Initialize file drop handler for mindmap generation
+        print("[AppDelegate] Creating FileDropHandler...")
+        fileDropHandler = FileDropHandler()
+        print("[AppDelegate] FileDropHandler created: \(fileDropHandler != nil)")
+        mindmapResultWindow = MindmapResultWindow()
+        setupFileDropHandling()
 
         appState.startSessionDiscovery()
         appState.startCodexAppServerWatcher()
@@ -240,6 +269,178 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 Self.log.info("Auto-repaired hooks for: \(repaired.joined(separator: ", "))")
             }
         }
+    }
+
+    // MARK: - File Drop Handling
+
+    private func setupFileDropHandling() {
+        let timestamp = Date()
+        print("[AppDelegate] setupFileDropHandling called at \(timestamp)")
+        try? "[AppDelegate] setupFileDropHandling called at \(timestamp)".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+
+        // Listen for file drops on pet
+        NotificationCenter.default.addObserver(
+            forName: .fileDroppedOnPet,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            print("[AppDelegate] FileDroppedOnPet notification received!")
+            guard let self, let fileURL = notification.object as? URL else {
+                print("[AppDelegate] Failed to extract fileURL from notification")
+                return
+            }
+
+            // Prevent duplicate processing
+            if self.lastProcessedFile == fileURL {
+                print("[AppDelegate] Skipping duplicate file: \(fileURL.lastPathComponent)")
+                return
+            }
+
+            // Prevent processing if already processing
+            if self.processingFile != nil {
+                print("[AppDelegate] Already processing a file, skipping: \(fileURL.lastPathComponent)")
+                return
+            }
+
+            Self.log.info("File dropped on pet: \(fileURL.lastPathComponent)")
+            print("[AppDelegate] File dropped on pet: \(fileURL.path)")
+            print("[AppDelegate] FileDropHandler exists: \(self.fileDropHandler != nil)")
+
+            try? "[AppDelegate] Processing file: \(fileURL.lastPathComponent)".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+
+            // Mark as processing
+            self.processingFile = fileURL
+
+            // Process file
+            Task { @MainActor in
+                print("[AppDelegate] Calling processFile...")
+                try? "[AppDelegate] Calling processFile...".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+                await self.fileDropHandler?.processFile(fileURL)
+                print("[AppDelegate] processFile returned")
+                try? "[AppDelegate] processFile returned".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+
+                // Mark as processed
+                self.lastProcessedFile = fileURL
+                self.processingFile = nil
+            }
+        }
+
+        // Listen for file selection requests (double-click on pet)
+        NotificationCenter.default.addObserver(
+            forName: .requestFileSelection,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            print("[AppDelegate] File selection requested via double-click")
+            self.selectFileForMindmap()
+        }
+
+        // Listen for processing completion using traditional observer (more reliable than Combine)
+        NotificationCenter.default.addObserver(
+            forName: .mindmapProcessingComplete,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self = self else { return }
+
+            let timestamp = Date()
+            print("[AppDelegate] ======================= MindmapProcessingComplete notification received at \(timestamp)!")
+            try? "[AppDelegate] Notification received at \(timestamp)".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+
+            guard let result = notification.object as? MindmapResult else {
+                print("[AppDelegate] Failed to extract MindmapResult from notification")
+                try? "[AppDelegate] ERROR: Failed to extract MindmapResult".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+                return
+            }
+
+            print("[AppDelegate] Result ID: \(result.id)")
+            print("[AppDelegate] Last shown ID: \(self.lastShownResultId?.uuidString ?? "nil")")
+
+            // Prevent duplicate popups for the same result
+            // TEMPORARILY DISABLED for debugging
+            // if self.lastShownResultId == result.id {
+            //     print("[AppDelegate] Skipping duplicate popup for result: \(result.id)")
+            //     try? "[AppDelegate] SKIPPED duplicate popup".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+            //     return
+            // }
+            self.lastShownResultId = result.id
+
+            print("[AppDelegate] NEW popup - setting lastShownResultId to: \(result.id)")
+            try? "[AppDelegate] NEW popup - ID: \(result.id.uuidString)".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+
+            Self.log.info("Mindmap processing complete: \(result.filename)")
+            print("[AppDelegate] Showing result window for: \(result.filename)")
+
+            // Show result window
+            self.mindmapResultWindow?.show(result: result)
+            print("[AppDelegate] show() called")
+        }
+
+        print("[AppDelegate] Notification observers registered")
+        try? "[AppDelegate] setupFileDropHandling complete".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+    }
+
+    // MARK: - Menu Bar Menu
+
+    private func setupMenuBarMenu() {
+        // Create main app menu
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        appMenuItem.submenu = mainMenu
+
+        let fileMenu = NSMenu()
+        let fileMenuItem = NSMenuItem(title: "文件", action: nil, keyEquivalent: "")
+        fileMenuItem.submenu = fileMenu
+
+        let selectFileItem = NSMenuItem(title: "选择文件生成思维导图...", action: #selector(selectFileForMindmap), keyEquivalent: "o")
+        selectFileItem.target = self  // Important: set target to self
+        fileMenu.addItem(selectFileItem)
+        fileMenu.addItem(NSMenuItem.separator())
+        let quitItem = NSMenuItem(title: "退出", action: #selector(terminateApp), keyEquivalent: "q")
+        quitItem.target = self  // Important: set target to self
+        fileMenu.addItem(quitItem)
+
+        mainMenu.addItem(fileMenuItem)
+
+        NSApp.mainMenu = mainMenu
+
+        print("[AppDelegate] Main menu created with File menu")
+    }
+
+    @objc private func selectFileForMindmap() {
+        print("[AppDelegate] selectFileForMindmap called")
+        try? "[AppDelegate] selectFileForMindmap called".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.plainText, .text]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+
+        panel.begin { [weak self] response in
+            if response == .OK, let url = panel.url {
+                print("[AppDelegate] File selected: \(url.lastPathComponent)")
+                try? "[AppDelegate] File selected: \(url.lastPathComponent)".write(toFile: "/tmp/app_delegate_debug.log", atomically: true, encoding: .utf8)
+
+                // CRITICAL: Send notification on MAIN THREAD to trigger animation and progress UI
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .fileDroppedOnPet, object: url)
+                    print("[AppDelegate] Posted fileDroppedOnPet notification on main thread")
+                }
+
+                // Then process file
+                Task { @MainActor in
+                    print("[AppDelegate] Calling FileDropHandler...")
+                    await self?.fileDropHandler?.processFile(url)
+                    print("[AppDelegate] processFile returned")
+                }
+            }
+        }
+    }
+
+    @objc private func terminateApp() {
+        NSApp.terminate(nil)
     }
 
 }

@@ -75,8 +75,21 @@ class PetAnimationController {
     }
 
     func jumpToPosition(_ position: CGPoint) {
+        self.currentPosition = position
         self.targetPosition = position
         state = .jumping(to: position)
+
+        // Update movement bounds to center around new position
+        let boundsWidth: CGFloat = 200  // Smaller bounds for manual positioning
+        let boundsHeight: CGFloat = 150
+        movementBounds = CGRect(
+            x: position.x - boundsWidth / 2,
+            y: position.y - boundsHeight / 2,
+            width: boundsWidth,
+            height: boundsHeight
+        )
+
+        // Rest period will be set in tick() when jumping state is processed
     }
 
     private func startTimer() {
@@ -105,14 +118,16 @@ class PetAnimationController {
             }
         }
 
-        // Handle jumping state
+        // Handle jumping state - transition directly to rest period
         if case .jumping(let target) = state {
             currentPosition = target
             state = .stationary
-            // Pause briefly after jump
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.pickRandomTarget()
-            }
+            // Enter rest period after manual positioning
+            isResting = true
+            let restDuration = Double.random(in: 5.0...10.0)
+            restEndTime = Date().addingTimeInterval(restDuration)
+            currentDirection = .stationary
+            notifyDirectionChanged()
             return
         }
 
@@ -171,15 +186,15 @@ class PetAnimationController {
     private func pickRandomTarget() {
         guard !movementBounds.isEmpty else { return }
 
-        // Random chance to rest instead of move (50% rest chance)
-        if Double.random(in: 0...1) < 0.5 {
+        // Reduced rest chance (20% instead of 50%)
+        if Double.random(in: 0...1) < 0.2 {
             // Set to stationary and notify
             state = .stationary
             currentDirection = .stationary
             isResting = true
 
-            // Calculate rest end time
-            let restDuration = Double.random(in: 5.0...10.0)
+            // Calculate rest end time (shorter rest: 2-4 seconds)
+            let restDuration = Double.random(in: 2.0...4.0)
             restEndTime = Date().addingTimeInterval(restDuration)
 
             notifyDirectionChanged()

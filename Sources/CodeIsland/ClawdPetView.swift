@@ -99,6 +99,8 @@ struct ClawdPetView: View {
                 drawWaving(context: context, size: size, t: t)
             case .jumping:
                 drawJumping(context: context, size: size, t: t)
+            case .processing:
+                drawProcessing(context: context, size: size, t: t)
             }
         }
     }
@@ -298,6 +300,51 @@ struct ClawdPetView: View {
                             angle: pct < 0.5 ? 45 : 0, dy: jumpY), with: .color(Self.bodyC))
     }
 
+    // MARK: - Processing State (thinking/working)
+
+    private func drawProcessing(context: GraphicsContext, size: CGSize, t: Double) {
+        let v = V(size, svgW: 15, svgH: 11, svgY0: 5.5)
+        let bounce = sin(t * 2 * .pi / 0.5) * 0.8
+        let breathe = sin(t * 2 * .pi / 2.0) * 0.4
+        let dy = bounce + breathe
+
+        // Clear background
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.clear))
+
+        // Shadow (pulsing)
+        let pulse = sin(t * 2 * .pi / 0.6) * 0.3
+        let shadowW: CGFloat = 9 + pulse
+        context.fill(Path(v.r(3 + (9 - shadowW) / 2, 15, shadowW, 1)),
+                   with: .color(.black.opacity(0.35)))
+
+        // Legs
+        for x: CGFloat in [3, 5, 9, 11] {
+            context.fill(Path(v.r(x, 13, 1, 2)), with: .color(Self.bodyC))
+        }
+
+        // Torso (slightly compressed)
+        context.fill(Path(v.r(2, 6, 11, 7, dy: dy)), with: .color(Self.bodyC))
+
+        // Thinking eyes (rotated/thinking expression)
+        context.fill(Path(v.r(3.5, 8, 2, 2, dy: dy)), with: .color(Self.eyeC))
+        context.fill(Path(v.r(9.5, 8, 2, 2, dy: dy)), with: .color(Self.eyeC))
+
+        // Arms (thinking pose - one near head)
+        let thinkAngle = sin(t * 2 * .pi / 0.7) * 10
+        context.fill(Path(v.r(0, 9, 2, 2, dy: dy)), with: .color(Self.bodyC))
+        context.fill(armPath(v, x: 13, y: 9, w: 2, h: 2,
+                            pivotX: 13, pivotY: 9,
+                            angle: -45 + thinkAngle, dy: dy), with: .color(Self.bodyC))
+
+        // Thinking dots above head
+        let dotCycle = t.truncatingRemainder(dividingBy: 1.2)
+        let dotPct = dotCycle / 1.2
+        let dotY: CGFloat = 2 + dotPct * 2
+        let dotOp: CGFloat = dotPct < 0.7 ? 1.0 : (1.0 - dotPct) / 0.3
+        context.fill(Path(v.r(7, dotY, 1, 1)),
+                   with: .color(.black.opacity(dotOp)))
+    }
+
     // MARK: - Coordinate Helper (from ClawdView)
 
     private struct V {
@@ -353,4 +400,5 @@ enum PetAnimationState {
     case sleeping
     case waving
     case jumping
+    case processing
 }
