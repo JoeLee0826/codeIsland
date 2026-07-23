@@ -29,6 +29,14 @@
 	<string>CodeIsland needs to control terminal apps to jump to the correct window and tab when you click a session.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>CodeIsland uses Bluetooth to mirror the island onto Buddy.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>CodeIsland 需要访问文档文件夹来读取您想要分析的文件。</string>
+	<key>NSFilesAndFoldersUsageDescription</key>
+	<string>CodeIsland 需要访问文件来生成思维导图。请选择您想要分析的文件夹。</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>CodeIsland 需要访问桌面文件夹来读取您想要分析的文件。</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>CodeIsland 需要访问下载文件夹来读取您想要分析的文件。</string>
 	<key>SUAutomaticallyUpdate</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>
