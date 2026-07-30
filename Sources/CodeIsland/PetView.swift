@@ -53,6 +53,11 @@ struct PetView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .petWaveGesture)) { _ in
+            // Don't interrupt alert animation
+            guard animationState != .alert else {
+                print("[PetView] In alert animation, ignoring wave gesture")
+                return
+            }
             // Trigger wave animation on gesture
             withAnimation(.easeInOut(duration: 0.2)) {
                 animationState = .waving
@@ -83,25 +88,49 @@ struct PetView: View {
             if let progress = notification.object as? [String: Any],
                let value = progress["progress"] as? Double,
                let filename = progress["filename"] as? String {
-                print("[PetView] Updating progress: \(filename), \(value)")
+                print("[PetView] Updating progress: \(filename), \(Int(value * 100))%, current animationState: \(animationState)")
                 processingProgress = value
                 processingFilename = filename
+                // Keep processing animation as long as we're getting progress updates
+                if animationState != .processing && value < 1.0 {
+                    print("[PetView] Progress < 100%, switching to processing animation")
+                    animationState = .processing
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mindmapProcessingComplete)) { _ in
-            // Processing complete - hide progress bar but keep processing animation
-            print("[PetView] Processing complete, hiding progress bar but keeping animation")
-            withAnimation(.easeInOut(duration: 0.3)) {
+            // Processing complete - play alert animation then return to normal
+            print("[PetView] ========== Processing complete notification ==========")
+            print("[PetView] Current progress: \(Int(processingProgress * 100))%")
+            print("[PetView] Current animationState: \(animationState)")
+            withAnimation(.easeInOut(duration: 0.2)) {
                 self.isProcessing = false
                 self.processingProgress = 0.0
+                // Switch to alert animation
+                print("[PetView] Switching to alert animation")
+                self.animationState = .alert
             }
-            // NOTE: Don't switch animation yet - wait for result window to actually show
+            // Return to idle after alert animation (longer duration: 6 seconds)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
+                print("[PetView] Alert animation done, switching to idle")
+                if animationState == .alert {
+                    withAnimation(.easeInOut(duration: 0.5)) {
+                        self.animationState = .idle
+                    }
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mindmapResultWindowShown)) { _ in
-            // Result window actually shown - now safe to switch back to idle
-            print("[PetView] Result window shown, switching back to idle animation")
-            withAnimation(.easeInOut(duration: 0.5)) {
-                self.animationState = .idle
+            // Result window shown - ignore if we're in alert animation
+            print("[PetView] Result window shown, current animationState: \(animationState)")
+            // Only switch to idle if we're not in alert animation
+            if animationState != .alert {
+                print("[PetView] Not in alert, switching to idle")
+                withAnimation(.easeInOut(duration: 0.5)) {
+                    self.animationState = .idle
+                }
+            } else {
+                print("[PetView] In alert animation, will stay in alert for 6 seconds")
             }
         }
     }
@@ -158,6 +187,12 @@ struct PetView: View {
     }
 
     private func updateAnimationState(for newDirection: PetDirection) {
+        // Don't interrupt alert animation
+        if animationState == .alert {
+            print("[PetView] In alert animation, ignoring direction change")
+            return
+        }
+
         switch newDirection {
         case .stationary:
             // When stationary, show idle/front view

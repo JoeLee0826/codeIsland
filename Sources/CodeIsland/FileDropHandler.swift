@@ -28,6 +28,7 @@ private func appendLog(_ message: String) {
 class FileDropHandler {
     var processingState: ProcessingState = .idle
     var lastResult: MindmapResult?
+    private var isProcessing = false  // Flag to prevent concurrent processing
 
     enum ProcessingState: Equatable {
         case idle
@@ -54,11 +55,26 @@ class FileDropHandler {
     private let processQueue = DispatchQueue(label: "com.codeisland.fileProcessing", qos: .userInitiated)
 
     func processFile(_ url: URL, preferredFormat: MindmapResult.MindmapFormat = .mermaid) async {
+        // Prevent concurrent processing
+        guard !isProcessing else {
+            print("[FileDropHandler] Already processing, rejecting new file: \(url.lastPathComponent)")
+            appendLog("[FileDropHandler] Already processing, rejecting: \(url.lastPathComponent)")
+            return
+        }
+
         let filename = url.lastPathComponent
-        print("[FileDropHandler] Processing file: \(filename)")
+        print("[FileDropHandler] ===== Starting processFile for: \(filename) =====")
         log.info("Processing file: \(filename)")
         appendLog("[FileDropHandler] Processing file: \(filename)")
+
+        isProcessing = true
         processingState = .processing(filename: filename, progress: 0.0)
+
+        // Ensure isProcessing is always reset
+        defer {
+            print("[FileDropHandler] ===== processFile completed, resetting isProcessing =====")
+            isProcessing = false
+        }
 
         // CRITICAL: Send immediate progress notification to trigger UI animation
         await MainActor.run {
@@ -107,6 +123,7 @@ class FileDropHandler {
             processingState = .error(message: error.localizedDescription)
             log.error("Mindmap generation failed: \(error)")
         }
+        // Note: isProcessing reset via defer block
     }
 
     private func processMindmap(for url: URL, format: MindmapResult.MindmapFormat) async throws -> String {
@@ -145,10 +162,13 @@ class FileDropHandler {
             formatInstruction = "请使用 JSON 格式输出思维导图"
         }
 
-        let prompt = "/mindmap-generator \(formatInstruction)\n\n文件名：\(filename)\n\n文件内容：\n\(fileContent)"
         print("[FileDropHandler] Calling Claude Code CLI with content (length: \(fileContent.count))")
 
-        let result = try await callClaudeCLI(prompt: prompt, filename: filename)
+        let result = try await callClaudeCLI(
+            fileContent: fileContent,
+            formatInstruction: formatInstruction,
+            filename: filename
+        )
 
         // Stop continuous progress and smoothly finish
         stopContinuousProgress()
@@ -156,11 +176,11 @@ class FileDropHandler {
         // Smooth completion animation
         let currentProgress = getCurrentProgress()
         let remaining = 1.0 - currentProgress
-        let steps = 10
+        let steps = 5  // Fewer steps for faster completion
         for i in 1...steps {
             let newProgress = currentProgress + (remaining * Double(i) / Double(steps))
             updateProgressForFile(filename, min(newProgress, 1.0))
-            try await Task.sleep(nanoseconds: 80_000_000)  // 0.08s per step
+            try await Task.sleep(nanoseconds: 50_000_000)  // 0.05s per step (faster)
         }
 
         // Final update to ensure exactly 100%
@@ -175,13 +195,19 @@ class FileDropHandler {
         // Stop any existing timer
         progressTimer?.invalidate()
 
-        var currentProgress = 0.1
-        let targetProgress = 0.85
+        var currentProgress = 0.12  // Start from 12% (after initial 0.1)
+        let targetProgress = 0.95  // Increase to 95% to cover CLI call time
         let increment = 0.02
         let interval: TimeInterval = 0.15
 
-        progressTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] timer in
-            guard let self = self else {
+        print("[FileDropHandler] Starting continuous progress from \(currentProgress) to \(targetProgress)")
+
+        // Use RunLoop.main to ensure timer runs on main thread
+        progressTimer = Timer.scheduledTimer(
+            withTimeInterval: interval,
+            repeats: true
+        ) { [weak self] timer in
+            guard let self else {
                 timer.invalidate()
                 return
             }
@@ -190,13 +216,17 @@ class FileDropHandler {
             self.updateProgressForFile(filename, currentProgress)
 
             if currentProgress >= targetProgress {
+                print("[FileDropHandler] Continuous progress reached target \(targetProgress)")
                 timer.invalidate()
             }
         }
 
+        // Ensure timer is added to main runloop
+        RunLoop.main.add(progressTimer!, forMode: .common)
+
         // Run immediately for first increment
-        currentProgress = min(targetProgress, currentProgress + increment)
         updateProgressForFile(filename, currentProgress)
+        print("[FileDropHandler] Initial progress: \(currentProgress)")
     }
 
     private func stopContinuousProgress() {
@@ -214,6 +244,8 @@ class FileDropHandler {
 
     private func updateProgressForFile(_ filename: String, _ progress: Double) {
         self.processingState = .processing(filename: filename, progress: progress)
+        print("[FileDropHandler] Progress: \(filename), \(Int(progress * 100))%")
+        appendLog("[FileDropHandler] Progress: \(Int(progress * 100))%")
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: .mindmapProgressUpdate,
@@ -222,7 +254,7 @@ class FileDropHandler {
         }
     }
 
-    private func callClaudeCLI(prompt: String, filename: String) async throws -> String {
+    private func callClaudeCLI(fileContent: String, formatInstruction: String, filename: String) async throws -> String {
         return try await withCheckedThrowingContinuation { continuation in
             processQueue.async { [weak self] in
                 guard let self else {
@@ -245,18 +277,33 @@ class FileDropHandler {
 
                 let outputPipe = Pipe()
                 let errorPipe = Pipe()
+                let inputPipe = Pipe()
 
                 process.standardOutput = outputPipe
                 process.standardError = errorPipe
+                process.standardInput = inputPipe
 
-                // Build arguments: --print, no --add-dir needed (content is in prompt)
-                let args = ["--print", "--no-session-persistence", prompt]
+                // Build arguments: skill instruction as command line argument
+                let skillPrompt = "/mindmap-generator \(formatInstruction)。请分析以下文件内容并生成结构化的思维导图。"
+                let args = ["--print", "--no-session-persistence", skillPrompt]
 
                 process.arguments = args
 
-                print("[FileDropHandler] Claude CLI args (no --add-dir, content in prompt)")
+                print("[FileDropHandler] Claude CLI args: \(args)")
+                print("[FileDropHandler] File content length: \(fileContent.count) bytes")
+                print("[FileDropHandler] File content preview: \(String(fileContent.prefix(200)))")
 
                 do {
+                    // Write file content to stdin BEFORE running process
+                    guard let data = fileContent.data(using: .utf8) else {
+                        throw FileDropError.cliError("Failed to convert file content to data")
+                    }
+
+                    inputPipe.fileHandleForWriting.write(data)
+                    inputPipe.fileHandleForWriting.closeFile()
+
+                    print("[FileDropHandler] Wrote \(data.count) bytes to stdin")
+
                     try process.run()
                     process.waitUntilExit()
 
@@ -275,6 +322,20 @@ class FileDropHandler {
                     }
 
                     print("[FileDropHandler] Claude CLI output received, length: \(output.count)")
+
+                    // Validate output contains expected mindmap format
+                    let expectedFormats = ["```mermaid", "mindmap", "# ", "- ", "* "]
+                    let isValid = expectedFormats.contains { output.contains($0) }
+                    if !isValid {
+                        print("[FileDropHandler] Warning: Output doesn't contain expected mindmap format")
+                        print("[FileDropHandler] Output preview: \(String(output.prefix(500)))")
+                    }
+
+                    // Log first 200 chars for debugging
+                    let preview = String(output.prefix(200))
+                    print("[FileDropHandler] Output preview: \(preview)")
+                    appendLog("[FileDropHandler] CLI output preview: \(preview)")
+
                     continuation.resume(returning: output)
 
                 } catch {

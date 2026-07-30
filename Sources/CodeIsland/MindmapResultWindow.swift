@@ -52,7 +52,7 @@ class MindmapResultWindow: NSWindowController {
         window.title = "Mindmap Result"
         window.center()
         window.isFloatingPanel = false
-        window.level = .floating  // Use floating level to ensure visibility
+        window.level = .normal  // Normal level to stay behind pet window
 
         self.init(window: window)
     }
@@ -79,9 +79,6 @@ class MindmapResultWindow: NSWindowController {
 
         // Set window title with filename
         window.title = "思维导图 - \(result.filename)"
-
-        // Use pop-up menu level for highest visibility (above all other windows)
-        window.level = .popUpMenu
 
         // Set window size to be prominent
         window.setContentSize(NSSize(width: 900, height: 700))

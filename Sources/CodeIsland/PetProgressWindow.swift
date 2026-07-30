@@ -1,13 +1,18 @@
 import AppKit
 import SwiftUI
 
+/// Progress state model
+class ProgressState: ObservableObject {
+    @Published var filename: String = ""
+    @Published var progress: Double = 0.0
+}
+
 /// Floating window to show processing progress when pet is processing files
 class PetProgressWindow: NSObject {
     private var progressWindow: NSPanel?
     private var hostingView: NSHostingView<PetProgressContentView>?
     private var petWindow: NSWindow?
-    private var currentFilename: String = ""
-    private var currentProgress: Double = 0.0
+    private let state = ProgressState()
 
     override init() {
         super.init()
@@ -18,8 +23,8 @@ class PetProgressWindow: NSObject {
     func show(petWindow: NSWindow, filename: String, progress: Double) {
         print("[PetProgressWindow] show() called with filename: \(filename), progress: \(progress)")
         self.petWindow = petWindow
-        self.currentFilename = filename
-        self.currentProgress = progress
+        self.state.filename = filename
+        self.state.progress = progress
 
         // Create window if needed
         if progressWindow == nil {
@@ -31,10 +36,9 @@ class PetProgressWindow: NSObject {
             )
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            // Use higher level than pet window (pet uses .floating = 3)
-            panel.level = .popUpMenu  // 101
+            panel.level = .popUpMenu
             panel.hasShadow = false
-            panel.ignoresMouseEvents = true  // Let clicks pass through
+            panel.ignoresMouseEvents = true
 
             self.progressWindow = panel
             print("[PetProgressWindow] Created new progress window")
@@ -42,11 +46,8 @@ class PetProgressWindow: NSObject {
 
         guard let window = progressWindow else { return }
 
-        // Create/update content view
-        let contentView = PetProgressContentView(
-            filename: filename,
-            progress: progress
-        )
+        // Create content view with state object
+        let contentView = PetProgressContentView(state: state)
         hostingView = NSHostingView(rootView: contentView)
         hostingView?.translatesAutoresizingMaskIntoConstraints = false
         window.contentView = hostingView
@@ -70,19 +71,11 @@ class PetProgressWindow: NSObject {
             return
         }
 
-        self.currentFilename = filename
-        self.currentProgress = progress
+        // Update state - SwiftUI will auto-update
+        self.state.filename = filename
+        self.state.progress = progress
 
-        let contentView = PetProgressContentView(
-            filename: filename,
-            progress: progress
-        )
-        let newHostingView = NSHostingView(rootView: contentView)
-        newHostingView.translatesAutoresizingMaskIntoConstraints = false
-        self.hostingView = newHostingView
-        window.contentView = newHostingView
-
-        print("[PetProgressWindow] Updated progress: \(filename), \(progress)")
+        print("[PetProgressWindow] Updated progress via state: \(filename), \(progress)")
     }
 
     /// Hide progress window
@@ -119,33 +112,31 @@ class PetProgressWindow: NSObject {
 
 /// SwiftUI view for progress content
 struct PetProgressContentView: View {
-    var filename: String
-    var progress: Double
+    @ObservedObject var state: ProgressState
 
     var body: some View {
         GeometryReader { geometry in
-            HStack(spacing: 0) {
-                // Progress fill (left-aligned, grows from left to right)
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.green)
-                    .frame(width: geometry.size.width * progress)
-
-                // Remaining background (dark gray)
+            ZStack(alignment: .leading) {
+                // Full background track (dark gray)
                 RoundedRectangle(cornerRadius: 2)
                     .fill(Color.gray.opacity(0.5))
-                    .frame(width: geometry.size.width * (1.0 - progress))
-            }
-            .overlay {
+
+                // Progress fill (green, grows from left to right)
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.green)
+                    .frame(width: geometry.size.width * state.progress)
+
                 // Percentage text (centered over entire bar)
-                Text("\(Int(progress * 100))%")
+                Text("\(Int(state.progress * 100))%")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundColor(.white)
                     .shadow(color: .black.opacity(0.5), radius: 1)
+                    .frame(width: geometry.size.width)
             }
         }
         .frame(height: 8)
         .onAppear {
-            print("[PetProgressContentView] appeared: \(filename), \(progress)")
+            print("[PetProgressContentView] appeared: \(state.filename), \(state.progress)")
         }
     }
 }

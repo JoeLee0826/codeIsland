@@ -101,6 +101,8 @@ struct ClawdPetView: View {
                 drawJumping(context: context, size: size, t: t)
             case .processing:
                 drawProcessing(context: context, size: size, t: t)
+            case .alert:
+                drawAlert(context: context, size: size, t: t)
             }
         }
     }
@@ -227,7 +229,7 @@ struct ClawdPetView: View {
     }
 
     private func drawWaving(context: GraphicsContext, size: CGSize, t: Double) {
-        let v = V(size, svgW: 15, svgH: 11, svgY0: 5.5)
+        let v = V(size, svgW: 17, svgH: 11, svgY0: 5.5)  // Wider for arm rotation clearance
         let bounce = sin(t * 2 * .pi / 0.4) * 0.5
         let waveAngle = sin(t * 2 * .pi / 0.3) * 20
         let dy = bounce
@@ -262,7 +264,7 @@ struct ClawdPetView: View {
     // MARK: - Jumping State
 
     private func drawJumping(context: GraphicsContext, size: CGSize, t: Double) {
-        let v = V(size, svgW: 15, svgH: 12, svgY0: 4)
+        let v = V(size, svgW: 17, svgH: 12, svgY0: 4)  // Wider for arm rotation clearance
         let cycle = t.truncatingRemainder(dividingBy: 0.8)
         let pct = cycle / 0.8
         let jumpY: CGFloat = pct < 0.5 ? sin(pct / 0.5 * .pi) * -8 : 0
@@ -300,49 +302,200 @@ struct ClawdPetView: View {
                             angle: pct < 0.5 ? 45 : 0, dy: jumpY), with: .color(Self.bodyC))
     }
 
-    // MARK: - Processing State (thinking/working)
+    // MARK: - Processing State (typing/working - matches Dynamic Island workScene)
 
     private func drawProcessing(context: GraphicsContext, size: CGSize, t: Double) {
-        let v = V(size, svgW: 15, svgH: 11, svgY0: 5.5)
-        let bounce = sin(t * 2 * .pi / 0.5) * 0.8
-        let breathe = sin(t * 2 * .pi / 2.0) * 0.4
-        let dy = bounce + breathe
+        let v = V(size, svgW: 16, svgH: 11, svgY0: 5.5)
+
+        // Body bounce: 0.35s cycle (matches workScene)
+        let bounce = sin(t * 2 * .pi / 0.35) * 1.2
+        let breathe = sin(t * 2 * .pi / 3.2)
+
+        // Arm typing: fast, inward toward keyboard
+        // Left: -10° to -55° (0.15s cycle), Right: 10° to 55° (0.12s cycle)
+        let armLRaw = sin(t * 2 * .pi / 0.15)  // -1..1
+        let armL = armLRaw * 22.5 - 32.5        // -55 to -10
+        let armRRaw = sin(t * 2 * .pi / 0.12)
+        let armR = armRRaw * 22.5 + 32.5        // 10 to 55
+
+        // Eyes: squinted, occasional blink
+        let blinkPhase = t.truncatingRemainder(dividingBy: 3.5)
+        let finalEyeScale: CGFloat = (blinkPhase > 1.4 && blinkPhase < 1.55) ? 0.1 : 0.5
 
         // Clear background
         context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.clear))
 
-        // Shadow (pulsing)
-        let pulse = sin(t * 2 * .pi / 0.6) * 0.3
-        let shadowW: CGFloat = 9 + pulse
+        // Shadow
+        let shadowW: CGFloat = 9 - abs(bounce) * 0.3
         context.fill(Path(v.r(3 + (9 - shadowW) / 2, 15, shadowW, 1)),
-                   with: .color(.black.opacity(0.35)))
+                   with: .color(.black.opacity(max(0.1, 0.4 - abs(bounce) * 0.03))))
 
         // Legs
         for x: CGFloat in [3, 5, 9, 11] {
             context.fill(Path(v.r(x, 13, 1, 2)), with: .color(Self.bodyC))
         }
 
-        // Torso (slightly compressed)
-        context.fill(Path(v.r(2, 6, 11, 7, dy: dy)), with: .color(Self.bodyC))
+        // Torso with breathing
+        let bScale = 1.0 + breathe * 0.015
+        let torsoW = 11 * bScale
+        context.fill(Path(v.r(2 - (torsoW - 11) / 2, 6, torsoW, 7, dy: bounce)),
+                   with: .color(Self.bodyC))
 
-        // Thinking eyes (rotated/thinking expression)
-        context.fill(Path(v.r(3.5, 8, 2, 2, dy: dy)), with: .color(Self.eyeC))
-        context.fill(Path(v.r(9.5, 8, 2, 2, dy: dy)), with: .color(Self.eyeC))
+        // Eyes (squinted when typing)
+        let eyeH: CGFloat = 2 * finalEyeScale
+        let eyeY: CGFloat = 8 + (2 - eyeH) / 2
+        context.fill(Path(v.r(4, eyeY, 1, eyeH, dy: bounce)), with: .color(Self.eyeC))
+        context.fill(Path(v.r(10, eyeY, 1, eyeH, dy: bounce)), with: .color(Self.eyeC))
 
-        // Arms (thinking pose - one near head)
-        let thinkAngle = sin(t * 2 * .pi / 0.7) * 10
-        context.fill(Path(v.r(0, 9, 2, 2, dy: dy)), with: .color(Self.bodyC))
-        context.fill(armPath(v, x: 13, y: 9, w: 2, h: 2,
-                            pivotX: 13, pivotY: 9,
-                            angle: -45 + thinkAngle, dy: dy), with: .color(Self.bodyC))
+        // Keyboard (in front of legs, behind arms)
+        let kbBase = Color(red: 0.38, green: 0.44, blue: 0.50)
+        let kbKey = Color(red: 0.60, green: 0.66, blue: 0.72)
+        context.fill(Path(v.r(-0.5, 11.8, 16, 3.5)), with: .color(kbBase))
 
-        // Thinking dots above head
-        let dotCycle = t.truncatingRemainder(dividingBy: 1.2)
-        let dotPct = dotCycle / 1.2
-        let dotY: CGFloat = 2 + dotPct * 2
-        let dotOp: CGFloat = dotPct < 0.7 ? 1.0 : (1.0 - dotPct) / 0.3
-        context.fill(Path(v.r(7, dotY, 1, 1)),
-                   with: .color(.black.opacity(dotOp)))
+        // Key grid: 6 columns × 3 rows
+        for row in 0..<3 {
+            let ky = 12.2 + CGFloat(row) * 1.0
+            for col in 0..<6 {
+                let kx = 0.3 + CGFloat(col) * 2.5
+                let w: CGFloat = (col == 2 && row == 1) ? 4.5 : 2.0
+                context.fill(Path(v.r(kx, ky, w, 0.7)), with: .color(kbKey))
+            }
+        }
+
+        // Key flashes synced with arm hits
+        let leftHit = armLRaw > 0.3
+        let rightHit = armRRaw > 0.3
+        let leftKeyCol = Int(t / 0.15) % 3
+        let rightKeyCol = 3 + Int(t / 0.12) % 3
+
+        if leftHit {
+            let row = leftKeyCol % 3
+            let kx = 0.3 + CGFloat(leftKeyCol) * 2.5
+            let ky = 12.2 + CGFloat(row) * 1.0
+            context.fill(Path(v.r(kx, ky, 2.0, 0.7)), with: .color(.white.opacity(0.9)))
+        }
+        if rightHit {
+            let row = (rightKeyCol - 3) % 3
+            let kx = 0.3 + CGFloat(rightKeyCol) * 2.5
+            let ky = 12.2 + CGFloat(row) * 1.0
+            context.fill(Path(v.r(kx, ky, 2.0, 0.7)), with: .color(.white.opacity(0.9)))
+        }
+
+        // Arms typing on top
+        context.fill(armPath(v, x: 0, y: 9, w: 2, h: 2, pivotX: 2, pivotY: 10,
+                           angle: armL, dy: bounce), with: .color(Self.bodyC))
+        context.fill(armPath(v, x: 13, y: 9, w: 2, h: 2, pivotX: 13, pivotY: 10,
+                           angle: armR, dy: bounce), with: .color(Self.bodyC))
+    }
+
+    // MARK: - Alert State (completion/startle animation)
+
+    private func drawAlert(context: GraphicsContext, size: CGSize, t: Double) {
+        let v = V(size, svgW: 15, svgH: 12, svgY0: 4)
+
+        // 3.5s cycle: startle → decaying jumps → rest
+        let cycle = t.truncatingRemainder(dividingBy: 3.5)
+        let pct = cycle / 3.5
+
+        // Body jump — keyframe interpolation
+        func lerp(_ keyframes: [(CGFloat, CGFloat)], at p: CGFloat) -> CGFloat {
+            guard let first = keyframes.first else { return 0 }
+            if p <= first.0 { return first.1 }
+            for i in 1..<keyframes.count {
+                if p <= keyframes[i].0 {
+                    let t = (p - keyframes[i-1].0) / (keyframes[i].0 - keyframes[i-1].0)
+                    return keyframes[i-1].1 + (keyframes[i].1 - keyframes[i-1].1) * t
+                }
+            }
+            return keyframes.last?.1 ?? 0
+        }
+
+        let jumpY = lerp([
+            (0, 0), (0.03, 0), (0.10, -1), (0.15, 1.5),
+            (0.175, -10), (0.20, -10), (0.25, 1.5),
+            (0.275, -8), (0.30, -8), (0.35, 1.2),
+            (0.375, -5), (0.40, -5), (0.45, 1.0),
+            (0.475, -3), (0.50, -3), (0.55, 0.5),
+            (0.62, 0), (1.0, 0),
+        ], at: pct)
+
+        // Squash/stretch on landing
+        let scaleX: CGFloat = jumpY > 0.5 ? 1.0 + jumpY * 0.05 : 1.0
+        let scaleY: CGFloat = jumpY > 0.5 ? 1.0 - jumpY * 0.04 : 1.0
+
+        // Arm waving
+        let armL = lerp([
+            (0, 0), (0.03, 0), (0.10, 25),
+            (0.15, 30), (0.20, 155), (0.25, 115),
+            (0.30, 140), (0.35, 100), (0.40, 115),
+            (0.45, 80), (0.50, 80), (0.55, 40),
+            (0.62, 0), (1.0, 0),
+        ], at: pct)
+        let armR = -lerp([
+            (0, 0), (0.03, 0), (0.10, 30),
+            (0.15, 30), (0.20, 155), (0.25, 115),
+            (0.30, 140), (0.35, 100), (0.40, 115),
+            (0.45, 80), (0.50, 80), (0.55, 40),
+            (0.62, 0), (1.0, 0),
+        ], at: pct)
+
+        // Eye startle
+        let eyeScale: CGFloat = (pct > 0.03 && pct < 0.15) ? 1.3 : 1.0
+        let eyeDY: CGFloat = (pct > 0.03 && pct < 0.15) ? -0.5 : 0
+
+        // ! mark
+        let bangOpacity = lerp([
+            (0, 0), (0.03, 1), (0.10, 1), (0.55, 1), (0.62, 0), (1.0, 0),
+        ], at: pct)
+        let bangScale = lerp([
+            (0, 0.3), (0.03, 1.3), (0.10, 1.0), (0.55, 1.0), (0.62, 0.6), (1.0, 0.6),
+        ], at: pct)
+
+        // Clear background
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.clear))
+
+        // Shadow — reacts to jump height
+        let shadowW: CGFloat = 9 * (1.0 - abs(min(0, jumpY)) * 0.04)
+        let shadowOp = max(0.08, 0.5 - abs(min(0, jumpY)) * 0.04)
+        context.fill(Path(v.r(3 + (9 - shadowW) / 2, 15, shadowW, 1)),
+                   with: .color(.black.opacity(shadowOp)))
+
+        // Legs
+        for x: CGFloat in [3, 5, 9, 11] {
+            context.fill(Path(v.r(x, 11, 1, 4)), with: .color(Self.bodyC))
+        }
+
+        // Torso with squash/stretch
+        let torsoW = 11 * scaleX
+        let torsoH = 7 * scaleY
+        let torsoX = 2 - (torsoW - 11) / 2
+        let torsoY = 6 + (7 - torsoH)
+        context.fill(Path(v.r(torsoX, torsoY, torsoW, torsoH, dy: jumpY)),
+                   with: .color(Self.bodyC))
+
+        // Eyes (startled = wider)
+        let eyeH = 2 * eyeScale
+        let eyeYPos = 8 + (2 - eyeH) / 2 + eyeDY
+        context.fill(Path(v.r(4, eyeYPos, 1, eyeH, dy: jumpY)), with: .color(Self.eyeC))
+        context.fill(Path(v.r(10, eyeYPos, 1, eyeH, dy: jumpY)), with: .color(Self.eyeC))
+
+        // Arms waving
+        context.fill(armPath(v, x: 0, y: 9, w: 2, h: 2, pivotX: 2, pivotY: 10,
+                           angle: armL, dy: jumpY), with: .color(Self.bodyC))
+        context.fill(armPath(v, x: 13, y: 9, w: 2, h: 2, pivotX: 13, pivotY: 10,
+                           angle: armR, dy: jumpY), with: .color(Self.bodyC))
+
+        // ! mark above head
+        if bangOpacity > 0.01 {
+            let alertC = Color(red: 1.0, green: 0.24, blue: 0.0)
+            let bw: CGFloat = 2 * bangScale
+            let bx: CGFloat = 13
+            let by: CGFloat = 4.5 + jumpY * 0.15
+            context.fill(Path(v.r(bx, by, bw, 3.5 * bangScale, dy: 0)),
+                       with: .color(alertC.opacity(bangOpacity)))
+            context.fill(Path(v.r(bx, by + 4.0 * bangScale, bw, 1.5 * bangScale, dy: 0)),
+                       with: .color(alertC.opacity(bangOpacity)))
+        }
     }
 
     // MARK: - Coordinate Helper (from ClawdView)
@@ -401,4 +554,5 @@ enum PetAnimationState {
     case waving
     case jumping
     case processing
+    case alert
 }
