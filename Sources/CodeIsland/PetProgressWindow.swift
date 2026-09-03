@@ -7,6 +7,13 @@ class ProgressState: ObservableObject {
     @Published var progress: Double = 0.0
 }
 
+extension NSRect {
+    /// Screen containing the largest part of this rect, if any.
+    var screen: NSScreen? {
+        NSScreen.screens.first { $0.frame.intersects(self) }
+    }
+}
+
 /// Floating window to show processing progress when pet is processing files
 class PetProgressWindow: NSObject {
     private var progressWindow: NSPanel?
@@ -46,11 +53,13 @@ class PetProgressWindow: NSObject {
 
         guard let window = progressWindow else { return }
 
-        // Create content view with state object
-        let contentView = PetProgressContentView(state: state)
-        hostingView = NSHostingView(rootView: contentView)
-        hostingView?.translatesAutoresizingMaskIntoConstraints = false
-        window.contentView = hostingView
+        // Create content view only once
+        if hostingView == nil {
+            let contentView = PetProgressContentView(state: state)
+            hostingView = NSHostingView(rootView: contentView)
+            hostingView?.translatesAutoresizingMaskIntoConstraints = false
+            window.contentView = hostingView
+        }
 
         // Position below the pet
         updatePosition()
@@ -96,8 +105,15 @@ class PetProgressWindow: NSObject {
         let windowSize = window.frame.size
 
         // Position above the pet, centered horizontally
-        let x = petFrame.origin.x + (petFrame.width - windowSize.width) / 2
-        let y = petFrame.origin.y + petFrame.height + 3  // 3px gap above pet
+        var x = petFrame.origin.x + (petFrame.width - windowSize.width) / 2
+        var y = petFrame.origin.y + petFrame.height + 3  // 3px gap above pet
+
+        // Clamp to screen so the bar never walks off-screen with the pet
+        if let screen = petFrame.screen ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            x = min(max(x, visible.minX), visible.maxX - windowSize.width)
+            y = min(max(y, visible.minY), visible.maxY - windowSize.height)
+        }
 
         window.setFrameOrigin(NSPoint(x: x, y: y))
     }

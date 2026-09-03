@@ -9,7 +9,7 @@ private let log = Logger(subsystem: "com.codeisland", category: "MindmapResult")
 
 /// Result of mindmap generation
 struct MindmapResult: Identifiable, Equatable {
-    let id: UUID = UUID()
+    let id = UUID()
     let filename: String
     let format: MindmapFormat
     let content: String
@@ -43,8 +43,8 @@ class MindmapResultWindow: NSWindowController {
 
     convenience init() {
         let window = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 680),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -52,71 +52,49 @@ class MindmapResultWindow: NSWindowController {
         window.title = "Mindmap Result"
         window.center()
         window.isFloatingPanel = false
-        window.level = .normal  // Normal level to stay behind pet window
+        window.level = .normal
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = .clear
 
         self.init(window: window)
     }
 
     func show(result: MindmapResult) {
         print("[MindmapResultWindow] show() called for: \(result.filename)")
-        try? "[MindmapResultWindow] show() called".write(toFile: "/tmp/mindmap_window_debug.log", atomically: true, encoding: .utf8)
 
         guard let window = self.window else {
             print("[MindmapResultWindow] ERROR: window is nil!")
             return
         }
 
-        print("[MindmapResultWindow] Window exists, setting up content...")
-        try? "[MindmapResultWindow] Window exists".write(toFile: "/tmp/mindmap_window_debug.log", atomically: true, encoding: .utf8)
-
-        // Create or update content view
+        // Create content view
         let contentView = MindmapResultView(result: result)
         contentHostingView = NSHostingView(rootView: contentView)
         window.contentView = contentHostingView
 
-        print("[MindmapResultWindow] Content view set, showing window...")
-        try? "[MindmapResultWindow] Showing window".write(toFile: "/tmp/mindmap_window_debug.log", atomically: true, encoding: .utf8)
-
-        // Set window title with filename
+        // Set window title
         window.title = "思维导图 - \(result.filename)"
 
-        // Set window size to be prominent
-        window.setContentSize(NSSize(width: 900, height: 700))
-
-        // Ensure window is on screen
+        // Center window
         if let screen = NSScreen.main {
             let screenFrame = screen.visibleFrame
             let windowSize = window.frame.size
-            // Center in visible frame
             let x = screenFrame.origin.x + (screenFrame.width - windowSize.width) / 2
             let y = screenFrame.origin.y + (screenFrame.height - windowSize.height) / 2
             window.setFrameOrigin(NSPoint(x: max(0, x), y: max(0, y)))
         }
 
-        // Make the window key and bring to front immediately
+        // Show window
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
-
-        // Activate app and bring to front
         NSApp.activate(ignoringOtherApps: true)
 
-        print("[MindmapResultWindow] Window shown immediately, frame: \(window.frame)")
-        print("[MindmapResultWindow] Window visible: \(window.isVisible)")
-        print("[MindmapResultWindow] Window level: \(window.level.rawValue)")
-        try? "[MindmapResultWindow] Window displayed successfully".write(toFile: "/tmp/mindmap_window_debug.log", atomically: true, encoding: .utf8)
+        print("[MindmapResultWindow] Window shown")
 
-        // CRITICAL: Send notification AFTER window is actually shown to sync PetView animation timing
+        // Send notification after window is shown
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .mindmapResultWindowShown, object: result)
-            print("[MindmapResultWindow] Posted mindmapResultWindowShown notification")
         }
-
-        log.info("Mindmap result window displayed for \(result.filename)")
-
-        print("[MindmapResultWindow] Window shown, frame: \(window.frame)")
-        print("[MindmapResultWindow] Window visible: \(window.isVisible)")
-        print("[MindmapResultWindow] Window level: \(window.level.rawValue)")
-        try? "[MindmapResultWindow] Window displayed successfully".write(toFile: "/tmp/mindmap_window_debug.log", atomically: true, encoding: .utf8)
 
         log.info("Mindmap result window displayed for \(result.filename)")
     }
@@ -128,117 +106,123 @@ class MindmapResultWindow: NSWindowController {
 struct MindmapResultView: View {
     let result: MindmapResult
 
-    @State private var selectedFormat: FormatTab = .mermaid
+    @State private var selectedTab: ViewTab = .graphical
     @Environment(\.colorScheme) private var colorScheme
 
-    enum FormatTab: String, CaseIterable {
-        case mermaid = "Mermaid"
-        case markdown = "Markdown"
-        case json = "JSON"
+    enum ViewTab: String, CaseIterable {
+        case graphical = "图形化"
+        case code = "源码"
     }
 
     var body: some View {
         VStack(spacing: 0) {
             // Header
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                // Colored dot accent
+                Circle()
+                    .fill(
+                        LinearGradient(colors: [.blue, .purple],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                    .frame(width: 10, height: 10)
+
+                VStack(alignment: .leading, spacing: 2) {
                     Text(result.filename)
-                        .font(.headline)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
                     Text(formatTimestamp(result.timestamp))
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
-                // Format picker
-                Picker("Format", selection: $selectedFormat) {
-                    ForEach(FormatTab.allCases, id: \.self) { tab in
+                // View picker — labelsHidden fixes the vertical "视图" squeeze
+                Picker(selection: $selectedTab) {
+                    ForEach(ViewTab.allCases, id: \.self) { tab in
                         Text(tab.rawValue).tag(tab)
                     }
+                } label: {
+                    EmptyView()
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 200)
+                .labelsHidden()
+                .frame(width: 150)
             }
-            .padding()
-            .background(colorScheme == .dark ? Color(white: 0.15) : Color(white: 0.95))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(colorScheme == .dark ? AnyShapeStyle(Color(white: 0.13)) : AnyShapeStyle(Color(white: 0.97)))
 
             Divider()
 
             // Content
-            ScrollView {
-                Text(displayContent)
-                    .font(.system(.body, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+            Group {
+                switch selectedTab {
+                case .graphical:
+                    MindmapGraphicalView(mermaidCode: result.content)
+                case .code:
+                    ScrollView {
+                        Text(result.content)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                    }
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider()
 
             // Footer actions
-            HStack {
-                Button("Copy") {
+            HStack(spacing: 10) {
+                Button {
                     copyToClipboard()
+                } label: {
+                    Label("复制", systemImage: "doc.on.doc")
                 }
                 .keyboardShortcut("c", modifiers: [.command])
 
-                Button("Export...") {
+                Button {
                     exportToFile()
+                } label: {
+                    Label("导出...", systemImage: "square.and.arrow.up")
                 }
 
                 Spacer()
 
-                Button("Close") {
+                Button("关闭") {
                     closeWindow()
                 }
                 .keyboardShortcut(.escape)
             }
-            .padding()
-            .background(colorScheme == .dark ? Color(white: 0.15) : Color(white: 0.95))
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(colorScheme == .dark ? AnyShapeStyle(Color(white: 0.13)) : AnyShapeStyle(Color(white: 0.97)))
         }
-        .frame(minWidth: 400, minHeight: 300)
-    }
-
-    private var displayContent: String {
-        // Determine content based on original format
-        switch result.format {
-        case .mermaid:
-            return result.content
-        case .markdown:
-            return result.content
-        case .json:
-            return result.content
-        }
+        .frame(minWidth: 760, minHeight: 520)
+        .background(colorScheme == .dark ? Color(white: 0.09) : Color(white: 1))
     }
 
     private func copyToClipboard() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(displayContent, forType: .string)
+        pasteboard.setString(result.content, forType: .string)
         log.info("Mindmap content copied to clipboard")
     }
 
     private func exportToFile() {
         let savePanel = NSSavePanel()
         savePanel.nameFieldStringValue = result.filename.replacingOccurrences(of: ".", with: "-mindmap.")
-
-        switch result.format {
-        case .mermaid:
-            savePanel.allowedContentTypes = [.plainText, .text]
-            savePanel.nameFieldStringValue = result.filename.replacingOccurrences(of: ".", with: "-mindmap.mmd")
-        case .markdown:
-            savePanel.allowedContentTypes = [.text]
-            savePanel.nameFieldStringValue = result.filename.replacingOccurrences(of: ".", with: "-mindmap.md")
-        case .json:
-            savePanel.allowedContentTypes = [.json]
-            savePanel.nameFieldStringValue = result.filename.replacingOccurrences(of: ".", with: "-mindmap.json")
-        }
+        savePanel.allowedContentTypes = [.plainText, .text]
+        savePanel.nameFieldStringValue = result.filename.replacingOccurrences(of: ".", with: "-mindmap.mmd")
 
         savePanel.begin { response in
             guard response == .OK, let url = savePanel.url else { return }
 
             do {
-                try displayContent.write(to: url, atomically: true, encoding: .utf8)
+                try self.result.content.write(to: url, atomically: true, encoding: .utf8)
                 log.info("Mindmap exported to \(url.path)")
             } catch {
                 log.error("Failed to export mindmap: \(error)")
@@ -259,3 +243,4 @@ struct MindmapResultView: View {
         }
     }
 }
+

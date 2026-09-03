@@ -170,20 +170,9 @@ class FileDropHandler {
             filename: filename
         )
 
-        // Stop continuous progress and smoothly finish
+        // Stop continuous progress and finish immediately — the result window
+        // appearing IS the completion signal, so jump straight to 100% now.
         stopContinuousProgress()
-
-        // Smooth completion animation
-        let currentProgress = getCurrentProgress()
-        let remaining = 1.0 - currentProgress
-        let steps = 5  // Fewer steps for faster completion
-        for i in 1...steps {
-            let newProgress = currentProgress + (remaining * Double(i) / Double(steps))
-            updateProgressForFile(filename, min(newProgress, 1.0))
-            try await Task.sleep(nanoseconds: 50_000_000)  // 0.05s per step (faster)
-        }
-
-        // Final update to ensure exactly 100%
         updateProgressForFile(filename, 1.0)
 
         return result
@@ -191,16 +180,18 @@ class FileDropHandler {
 
     private var progressTimer: Timer?
 
+    /// Continuous progress with decaying speed: starts ~1.5%/s, asymptotically
+    /// slows toward 90% but never stalls. CLI results jump straight to 100%.
     private func startContinuousProgress(filename: String) {
         // Stop any existing timer
         progressTimer?.invalidate()
 
         var currentProgress = 0.12  // Start from 12% (after initial 0.1)
-        let targetProgress = 0.95  // Increase to 95% to cover CLI call time
-        let increment = 0.02
-        let interval: TimeInterval = 0.15
+        let targetProgress = 0.90
+        let interval: TimeInterval = 0.5
+        let startTime = Date()
 
-        print("[FileDropHandler] Starting continuous progress from \(currentProgress) to \(targetProgress)")
+        print("[FileDropHandler] Starting decaying progress from \(currentProgress) toward \(targetProgress)")
 
         // Use RunLoop.main to ensure timer runs on main thread
         progressTimer = Timer.scheduledTimer(
@@ -212,13 +203,11 @@ class FileDropHandler {
                 return
             }
 
-            currentProgress = min(targetProgress, currentProgress + increment)
+            let elapsed = Date().timeIntervalSince(startTime)
+            // Rate decays: 1.5%/s initially, halving every 30s of waiting
+            let rate = 0.015 / (1.0 + elapsed / 30.0)
+            currentProgress = min(targetProgress, currentProgress + rate * interval)
             self.updateProgressForFile(filename, currentProgress)
-
-            if currentProgress >= targetProgress {
-                print("[FileDropHandler] Continuous progress reached target \(targetProgress)")
-                timer.invalidate()
-            }
         }
 
         // Ensure timer is added to main runloop
@@ -284,7 +273,7 @@ class FileDropHandler {
                 process.standardInput = inputPipe
 
                 // Build arguments: skill instruction as command line argument
-                let skillPrompt = "/mindmap-generator \(formatInstruction)。请分析以下文件内容并生成结构化的思维导图。"
+                let skillPrompt = "/mindmap-generator 分析以下文件内容并生成结构化思维导图。\(formatInstruction)，不要简单复制原文，要深度理解并提炼核心要点，保持逻辑结构清晰。待分析的文件内容如下："
                 let args = ["--print", "--no-session-persistence", skillPrompt]
 
                 process.arguments = args

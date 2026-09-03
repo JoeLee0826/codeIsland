@@ -1,0 +1,26 @@
+#!/bin/bash
+
+# 设置 CodeIsland 完全磁盘访问权限的脚本
+
+echo "=== CodeIsland 完全磁盘访问权限设置指南 ==="
+echo ""
+echo "当前问题：每次处理不同文件夹的文件时都会弹出授权框"
+echo "解决方案：授予 CodeIsland 完全磁盘访问权限"
+echo ""
+echo "请按以下步骤操作："
+echo ""
+echo "1. 打开'系统设置'"
+echo "2. 点击'隐私与安全性'"
+echo "3. 点击'完全磁盘访问权限'"
+echo "4. 点击'+'按钮"
+echo "5. 导航到以下路径并选择 CodeIsland："
+echo ""
+echo "   路径：/Users/lizhiying/Projects/CodeIsland/.build/release/CodeIsland.app"
+echo ""
+echo "6. 或者直接运行以下命令（需要管理员权限）："
+echo ""
+echo "   sudo sqlite3 /Library/Application\ Support/com.apple.TCC/TCC.db \"INSERT INTO access (service,client,client_type,allowed,prompt_count) VALUES ('kTCCServiceSystemPolicyAllFiles','com.codeisland.app',0,1,0);\""
+echo ""
+echo "7. 重启 CodeIsland"
+echo ""
+echo "设置完成后，CodeIsland 将可以访问所有文件，不再弹出授权框。"

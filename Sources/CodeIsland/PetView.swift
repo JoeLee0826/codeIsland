@@ -12,22 +12,8 @@ struct PetView: View {
     @State private var stationaryStartTime: Date? = nil
     @State private var sleepCheckTimer: Timer?
 
-    // Processing state
-    @State private var isProcessing = false
-    @State private var processingProgress: Double = 0.0
-    @State private var processingFilename: String = ""
-
     var body: some View {
-        ZStack {
-            petContent
-
-            // Processing overlay
-            ProcessingOverlay(
-                isProcessing: isProcessing,
-                progress: processingProgress,
-                filename: processingFilename
-            )
-        }
+        petContent
         .onReceive(NotificationCenter.default.publisher(for: .petDirectionChanged)) { notification in
             if let newDirection = notification.object as? PetDirection {
                 // Update direction immediately without animation for responsiveness
@@ -74,40 +60,25 @@ struct PetView: View {
             if let fileURL = notification.object as? URL {
                 print("[PetView] File dropped: \(fileURL.lastPathComponent)")
                 withAnimation(.easeInOut(duration: 0.3)) {
-                    isProcessing = true
-                    processingProgress = 0.1  // Start with initial progress
-                    processingFilename = fileURL.lastPathComponent
                     animationState = .processing
                 }
-                print("[PetView] Initial progress set to 0.1")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mindmapProgressUpdate)) { notification in
-            // Update progress
-            print("[PetView] Received progress update: \(notification.object ?? "nil")")
             if let progress = notification.object as? [String: Any],
                let value = progress["progress"] as? Double,
                let filename = progress["filename"] as? String {
-                print("[PetView] Updating progress: \(filename), \(Int(value * 100))%, current animationState: \(animationState)")
-                processingProgress = value
-                processingFilename = filename
+                print("[PetView] Progress: \(filename), \(Int(value * 100))%, state: \(animationState)")
                 // Keep processing animation as long as we're getting progress updates
                 if animationState != .processing && value < 1.0 {
-                    print("[PetView] Progress < 100%, switching to processing animation")
                     animationState = .processing
                 }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mindmapProcessingComplete)) { _ in
             // Processing complete - play alert animation then return to normal
-            print("[PetView] ========== Processing complete notification ==========")
-            print("[PetView] Current progress: \(Int(processingProgress * 100))%")
-            print("[PetView] Current animationState: \(animationState)")
+            print("[PetView] Processing complete, current state: \(animationState)")
             withAnimation(.easeInOut(duration: 0.2)) {
-                self.isProcessing = false
-                self.processingProgress = 0.0
-                // Switch to alert animation
-                print("[PetView] Switching to alert animation")
                 self.animationState = .alert
             }
             // Return to idle after alert animation (longer duration: 6 seconds)

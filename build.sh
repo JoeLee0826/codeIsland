@@ -106,6 +106,8 @@ build_mac() {
         "$APP_BUNDLE/Contents/Helpers/codeisland-bridge" 2>/dev/null || true
 
     echo "Compiling app icon assets..."
+    # actool depends on ibtoold which can fail in broken Xcode installs;
+    # AppIcon.icns is copied below as fallback, so don't fail the whole build.
     xcrun actool \
         --output-format human-readable-text \
         --warnings \
@@ -118,7 +120,7 @@ build_mac() {
         --output-partial-info-plist "$ICON_INFO_PLIST" \
         --compile "$APP_BUNDLE/Contents/Resources" \
         "$ICON_CATALOG" \
-        "$ICON_SOURCE"
+        "$ICON_SOURCE" || echo "WARNING: actool failed (ibtoold plugin issue); using AppIcon.icns fallback"
     cp "Sources/CodeIsland/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
     # Copy SPM resource bundles into Contents/Resources/ (required for code signing)
@@ -158,10 +160,27 @@ build_mac() {
     if [ -e "$SPARKLE_FW/Versions/B/Autoupdate" ]; then
         codesign --force --options runtime --sign "$SIGN_ID" "$SPARKLE_FW/Versions/B/Autoupdate"
     fi
+    # Explicitly re-sign the dylib itself: the ditto'd framework keeps the
+    # distributor's Team ID, and an ad-hoc main binary can't load it
+    # (dyld rejects "different Team IDs"). Signing the bundle alone doesn't
+    # reliably replace the dylib signature.
+    codesign --force --options runtime --sign "$SIGN_ID" "$SPARKLE_FW/Versions/B/Sparkle" 2>/dev/null || true
     codesign --force --options runtime --sign "$SIGN_ID" "$SPARKLE_FW"
 
     codesign --force --options runtime --sign "$SIGN_ID" "$APP_BUNDLE/Contents/Helpers/codeisland-bridge"
-    codesign --force --options runtime --sign "$SIGN_ID" --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
+
+    SIGN_ENTITLEMENTS="$ENTITLEMENTS"
+    if [ "$SIGN_ID" = "-" ]; then
+        # Ad-hoc signing: macOS 15+ AMFI treats each adhoc identifier as a
+        # distinct "Team", refusing to load the ad-hoc Sparkle dylib into the
+        # app process. Allow it for local dev builds only.
+        SIGN_ENTITLEMENTS=".build/entitlements-adhoc-dev.plist"
+        /usr/libexec/PlistBuddy -c "Clear" "$SIGN_ENTITLEMENTS" 2>/dev/null || cp "$ENTITLEMENTS" "$SIGN_ENTITLEMENTS" 2>/dev/null || cp "$ENTITLEMENTS" "$SIGN_ENTITLEMENTS"
+        cp "$ENTITLEMENTS" "$SIGN_ENTITLEMENTS"
+        /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$SIGN_ENTITLEMENTS" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Set :com.apple.security.cs.disable-library-validation true" "$SIGN_ENTITLEMENTS"
+    fi
+    codesign --force --options runtime --sign "$SIGN_ID" --entitlements "$SIGN_ENTITLEMENTS" "$APP_BUNDLE"
 
     if [ "$NOTARIZE" = true ] && [[ "$SIGN_ID" == *"Developer ID"* ]]; then
         echo "Creating ZIP for notarization..."

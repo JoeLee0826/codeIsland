@@ -93,6 +93,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         mindmapResultWindow = MindmapResultWindow()
         setupFileDropHandling()
 
+        // Pre-request TCC permission for common folders so drag-drop
+        // doesn't trigger a security prompt mid-processing.
+        preconditionTCCAccess()
+
         appState.startSessionDiscovery()
         appState.startCodexAppServerWatcher()
         RemoteManager.shared.startup()
@@ -272,6 +276,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - File Drop Handling
+
+    /// Touch files in common folders once at startup so TCC records the grant,
+    /// instead of prompting mid-drag-drop processing.
+    private func preconditionTCCAccess() {
+        let folders: [URL] = [
+            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+            FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first,
+            FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first,
+        ].compactMap { $0 }
+
+        DispatchQueue.global(qos: .utility).async {
+            for folder in folders {
+                if let contents = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                    // Touch the first entry to establish TCC grant for the folder
+                    _ = contents.first.map { try? FileManager.default.attributesOfItem(atPath: $0.path) }
+                    Self.log.info("TCC precheck OK: \(folder.path)")
+                } else {
+                    Self.log.warning("TCC precheck failed for \(folder.path)")
+                }
+            }
+        }
+    }
 
     private func setupFileDropHandling() {
         let timestamp = Date()
